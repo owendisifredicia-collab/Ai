@@ -96,7 +96,7 @@ void LoadConfig() {
 
     char dir[512]{};
     char configPath[512]{};
-    std::snprintf(dir, sizeof(dir), "%s/ModConfigs", base);
+    std::snprintf(dir, sizeof(dir), "%s/configs", base);
     mkdir(dir, 0775);
     std::snprintf(configPath, sizeof(configPath), "%s/SA_Living_World.ini", dir);
     std::snprintf(g_logPath, sizeof(g_logPath), "%s/SA_Living_World.log", dir);
