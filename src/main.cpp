@@ -6,11 +6,15 @@
 #include <aml-psdk/game_sa/base/Timer.h>
 #include <aml-psdk/game_sa/other/Clock.h>
 #include <aml-psdk/game_sa/engine/World.h>
+#include <aml-psdk/game_sa/engine/2dEffect.h>
 #include <aml-psdk/game_sa/entity/Entity.h>
 #include <aml-psdk/game_sa/entity/Ped.h>
 #include <aml-psdk/game_sa/entity/PlayerPed.h>
+#include <aml-psdk/game_sa/ai/PedIntelligence.h>
+#include <aml-psdk/game_sa/ai/TaskManager.h>
+#include <aml-psdk/game_sa/ai/tasks/Task.h>
+#include <aml-psdk/game_sa/enum/TaskType.h>
 #include <aml-psdk/game_sa/other/Pools.h>
-#include <aml-psdk/game_sa/enum/PedEnums.h>
 #include <aml-psdk/game_sa/utils/OpcodeCaller.h>
 
 #include <algorithm>
@@ -20,7 +24,7 @@
 #include <cstring>
 #include <sys/stat.h>
 
-MYMOD(net.owendisifredicia.salivingworld, SA Living World, 0.1.0, Owen)
+MYMOD(net.owendisifredicia.salivingworld, SA Living World, 0.2.0, Owen)
 
 namespace {
 constexpr int kEntityCapacity = 64;
@@ -32,10 +36,11 @@ struct Config {
     int maxManagedPeds = 18;
     int searchRadius = 42;
     int entityCapacity = 64;
+    int maxNewActivitiesPerScan = 2;
+    int chatChance = 28;
+    int attractorChance = 36;
     unsigned int scanIntervalMs = 2500;
     unsigned int activityDurationMs = 26000;
-    int chatChance = 30;
-    int sitChance = 18;
 } g_cfg;
 
 struct PedState {
@@ -47,7 +52,6 @@ struct PedState {
 PedState g_states[kStateCapacity]{};
 unsigned int g_nextScan = 0;
 unsigned int g_nextConfigCheck = 0;
-char g_configPath[512]{};
 char g_logPath[512]{};
 
 void Log(const char* message) {
@@ -72,21 +76,24 @@ void LoadConfig() {
     if (!base || !*base) return;
 
     char dir[512]{};
+    char configPath[512]{};
     std::snprintf(dir, sizeof(dir), "%s/ModConfigs", base);
     mkdir(dir, 0775);
-    std::snprintf(g_configPath, sizeof(g_configPath), "%s/SA_Living_World.ini", dir);
+    std::snprintf(configPath, sizeof(configPath), "%s/SA_Living_World.ini", dir);
     std::snprintf(g_logPath, sizeof(g_logPath), "%s/SA_Living_World.log", dir);
 
-    FILE* f = std::fopen(g_configPath, "r");
+    FILE* f = std::fopen(configPath, "r");
     if (!f) {
-        f = std::fopen(g_configPath, "w");
-        if (f) {
-            std::fprintf(f,
-                "[SA_Living_World]\nEnabled=1\nMaxManagedPeds=18\nSearchRadius=42.0\n"
-                "ScanIntervalMs=2500\nActivityDurationMs=26000\nChatChance=30\n"
-                "SitChance=18\nEntityCapacity=64\nFileLogging=1\n");
-            std::fclose(f);
+        f = std::fopen(configPath, "w");
+        if (!f) {
+            Log("ERROR: unable to create default INI.");
+            return;
         }
+        std::fprintf(f,
+            "[SA_Living_World]\nEnabled=1\nMaxManagedPeds=18\nSearchRadius=42\n"
+            "ScanIntervalMs=2500\nActivityDurationMs=26000\nChatChance=28\n"
+            "AttractorChance=36\nMaxNewActivitiesPerScan=2\nEntityCapacity=64\nFileLogging=1\n");
+        std::fclose(f);
         Log("Created default INI.");
         return;
     }
@@ -103,35 +110,49 @@ void LoadConfig() {
         if (!std::strcmp(key, "Enabled")) g_cfg.enabled = std::atoi(value) != 0;
         else if (!std::strcmp(key, "FileLogging")) g_cfg.fileLogging = std::atoi(value) != 0;
         else if (!std::strcmp(key, "MaxManagedPeds")) g_cfg.maxManagedPeds = std::clamp(std::atoi(value), 1, 36);
-        else if (!std::strcmp(key, "SearchRadius")) g_cfg.searchRadius = std::clamp(static_cast<int>(std::atof(value)), 12, 90);
+        else if (!std::strcmp(key, "SearchRadius")) g_cfg.searchRadius = std::clamp(std::atoi(value), 12, 90);
         else if (!std::strcmp(key, "ScanIntervalMs")) g_cfg.scanIntervalMs = std::clamp(std::atoi(value), 800, 10000);
         else if (!std::strcmp(key, "ActivityDurationMs")) g_cfg.activityDurationMs = std::clamp(std::atoi(value), 8000, 120000);
         else if (!std::strcmp(key, "ChatChance")) g_cfg.chatChance = std::clamp(std::atoi(value), 0, 100);
-        else if (!std::strcmp(key, "SitChance")) g_cfg.sitChance = std::clamp(std::atoi(value), 0, 100);
+        else if (!std::strcmp(key, "AttractorChance")) g_cfg.attractorChance = std::clamp(std::atoi(value), 0, 100);
+        else if (!std::strcmp(key, "MaxNewActivitiesPerScan")) g_cfg.maxNewActivitiesPerScan = std::clamp(std::atoi(value), 1, 4);
         else if (!std::strcmp(key, "EntityCapacity")) g_cfg.entityCapacity = std::clamp(std::atoi(value), 16, kEntityCapacity);
     }
     std::fclose(f);
 }
 
 PedState* FindState(int ref) {
-    for (auto& s : g_states) if (s.active && s.ref == ref) return &s;
+    for (auto& state : g_states)
+        if (state.active && state.ref == ref) return &state;
     return nullptr;
 }
 
 PedState* AllocateState() {
-    for (auto& s : g_states) if (!s.active) return &s;
+    for (auto& state : g_states)
+        if (!state.active) return &state;
     return nullptr;
+}
+
+bool IsIdleForAmbient(CPed* ped) {
+    if (!ped || !ped->m_pIntelligence) return false;
+    CTask* task = ped->m_pIntelligence->m_TaskMgr.GetActiveTask();
+    if (!task) return true;
+    const eTaskType type = task->GetTaskType();
+    // Only take over peds that are genuinely idle. Existing combat, flee,
+    // mission, police, traffic, scripted and native wander tasks are untouched.
+    return type == TASK_SIMPLE_STAND_STILL || type == TASK_SIMPLE_PAUSE;
 }
 
 bool IsEligible(CPed* ped, CPlayerPed* player) {
     return ped && player && ped != player && ped->IsAlive() && !ped->IsPlayer() &&
-           !ped->bInVehicle && !ped->bFallenDown && ped->IsPedInControl();
+           !ped->bInVehicle && !ped->bFallenDown && ped->IsPedInControl() &&
+           !FindState(CPools::GetPedRef(ped)) && IsIdleForAmbient(ped);
 }
 
-CEntity* FindSeatAttractor(CPed* ped, C2dEffect*& effect) {
+CEntity* FindMapAttractor(CPed* ped, C2dEffect*& effect, int hour) {
     CEntity* entities[kEntityCapacity]{};
     i16 found = 0;
-    CWorld::FindObjectsInRange(ped->GetPosition(), 3.0f, true, &found,
+    CWorld::FindObjectsInRange(ped->GetPosition(), 4.0f, true, &found,
         g_cfg.entityCapacity, entities, true, false, false, true, false);
 
     for (i16 i = 0; i < found && i < g_cfg.entityCapacity; ++i) {
@@ -139,9 +160,33 @@ CEntity* FindSeatAttractor(CPed* ped, C2dEffect*& effect) {
         if (!entity || (!entity->IsObject() && !entity->IsBuilding())) continue;
         C2dEffect* candidate = entity->GetRandom2dEffect(EFFECT_ATTRACTOR, 1);
         if (!candidate) continue;
+
         const unsigned char type = candidate->pedAttractor.m_nAttractorType;
-        if (type != PED_ATTRACTOR_SEAT && type != PED_ATTRACTOR_STEP &&
-            type != PED_ATTRACTOR_PARK) continue;
+        bool usable = false;
+        switch (type) {
+            case PED_ATTRACTOR_ATM:
+                usable = hour >= 7 && hour <= 22; // native ATM interaction
+                break;
+            case PED_ATTRACTOR_SEAT:
+            case PED_ATTRACTOR_STEP:
+                usable = hour >= 6 && hour <= 23; // sit/rest
+                break;
+            case PED_ATTRACTOR_STOP:
+            case PED_ATTRACTOR_PIZZA:
+            case PED_ATTRACTOR_LOOK_AT:
+                usable = hour >= 8 && hour <= 22; // queue, pause, browse
+                break;
+            case PED_ATTRACTOR_SHELTER:
+                usable = true; // native game task handles weather behaviour
+                break;
+            case PED_ATTRACTOR_PARK:
+                usable = hour >= 6 && hour < 18; // daytime resting
+                break;
+            default:
+                usable = false; // never launch scripted/unknown attractors
+                break;
+        }
+        if (!usable) continue;
         effect = candidate;
         return entity;
     }
@@ -158,23 +203,23 @@ int FindChatPartner(CPed* ped, CPlayerPed* player) {
         CEntity* entity = entities[i];
         if (!entity || !entity->IsPed()) continue;
         CPed* other = entity->AsPed();
-        if (!IsEligible(other, player) || other == ped) continue;
+        if (other == ped || !IsEligible(other, player)) continue;
         const int ref = CPools::GetPedRef(other);
-        if (ref >= 0 && !FindState(ref)) return ref;
+        if (ref >= 0) return ref;
     }
     return -1;
 }
 
-bool StartSit(CPed* ped, int ref) {
+bool StartAttractor(CPed* ped, int ref, int hour) {
     C2dEffect* effect = nullptr;
-    CEntity* seat = FindSeatAttractor(ped, effect);
-    if (!seat || !effect) return false;
+    CEntity* target = FindMapAttractor(ped, effect, hour);
+    if (!target || !effect) return false;
 
     char attractorName[9]{};
     std::memcpy(attractorName, effect->pedAttractor.m_szScriptName, 8);
-    const CVector pos = seat->GetPosition();
+    const CVector pos = target->GetPosition();
     return Command<TASK_USE_CLOSEST_MAP_ATTRACTOR>(
-        ref, 3.0f, static_cast<int>(seat->m_nModelIndex),
+        ref, 4.0f, static_cast<int>(target->m_nModelIndex),
         pos.x, pos.y, pos.z, attractorName);
 }
 
@@ -186,76 +231,84 @@ void Register(PedState* slot, int ref, unsigned int now) {
 }
 
 void PruneStates(unsigned int now) {
-    for (auto& s : g_states) {
-        if (!s.active) continue;
-        CPed* ped = CPools::GetPed(s.ref);
-        if (!ped || !ped->IsAlive() || static_cast<int>(now - s.expiresAt) >= 0)
-            s = {};
+    for (auto& state : g_states) {
+        if (!state.active) continue;
+        CPed* ped = CPools::GetPed(state.ref);
+        if (!ped || !ped->IsAlive() || static_cast<int>(now - state.expiresAt) >= 0)
+            state = {};
     }
 }
 
 void ProcessAmbient(CPlayerPed* player, unsigned int now) {
     PruneStates(now);
+
     CEntity* entities[kEntityCapacity]{};
     i16 found = 0;
     CWorld::FindObjectsInRange(player->GetPosition(), static_cast<float>(g_cfg.searchRadius),
         true, &found, g_cfg.entityCapacity, entities, false, false, true, false, false);
 
     int managed = 0;
-    for (const auto& s : g_states) if (s.active) ++managed;
+    for (const auto& state : g_states) if (state.active) ++managed;
     int changed = 0;
 
     const int hour = CClock::ms_nGameClockHours;
-    const bool socialHours = hour >= 10 && hour <= 21;
-    const int chatChance = socialHours ? g_cfg.chatChance : g_cfg.chatChance / 2;
-    const int sitChance = (hour >= 8 && hour <= 20) ? g_cfg.sitChance : g_cfg.sitChance / 2;
+    const int chatChance = (hour >= 10 && hour <= 21) ? g_cfg.chatChance : g_cfg.chatChance / 2;
+    const int attractorChance = (hour >= 7 && hour <= 22)
+        ? g_cfg.attractorChance : g_cfg.attractorChance / 2;
 
     for (i16 i = 0; i < found && i < g_cfg.entityCapacity; ++i) {
-        if (managed >= g_cfg.maxManagedPeds || changed >= 2) break;
+        if (managed >= g_cfg.maxManagedPeds || changed >= g_cfg.maxNewActivitiesPerScan) break;
         CEntity* entity = entities[i];
         if (!entity || !entity->IsPed()) continue;
+
         CPed* ped = entity->AsPed();
         if (!IsEligible(ped, player)) continue;
 
         const int ref = CPools::GetPedRef(ped);
-        if (ref < 0 || FindState(ref)) continue;
-        PedState* slot = AllocateState();
-        if (!slot) break;
+        if (ref < 0) continue;
 
-        // Reserve this state before assigning a partner, so both peds receive
-        // distinct handles and cannot overwrite one another in the state table.
-        slot->ref = ref;
-        slot->expiresAt = now + g_cfg.activityDurationMs;
-        slot->active = true;
+        PedState* ownSlot = AllocateState();
+        if (!ownSlot) break;
 
-        bool assigned = false;
         const int roll = std::rand() % 100;
-        if (roll < chatChance) {
+        bool assigned = false;
+
+        if (roll < chatChance && managed + 2 <= g_cfg.maxManagedPeds) {
             const int partnerRef = FindChatPartner(ped, player);
             CPed* partner = partnerRef >= 0 ? CPools::GetPed(partnerRef) : nullptr;
-            if (partner && IsEligible(partner, player)) {
-                PedState* partnerSlot = AllocateState();
-                if (partnerSlot) {
-                    Command<TASK_CHAT_WITH_CHAR>(ref, partnerRef, 1, 1);
-                    Command<TASK_CHAT_WITH_CHAR>(partnerRef, ref, 1, 1);
+            PedState* partnerSlot = partner ? AllocateState() : nullptr;
+            if (partner && partnerSlot && IsEligible(partner, player)) {
+                const bool first = Command<TASK_CHAT_WITH_CHAR>(ref, partnerRef, 1, 1);
+                const bool second = Command<TASK_CHAT_WITH_CHAR>(partnerRef, ref, 1, 1);
+                if (first && second) {
+                    Register(ownSlot, ref, now);
                     Register(partnerSlot, partnerRef, now);
+                    managed += 2;
                     assigned = true;
+                    Log("Started paired pedestrian conversation.");
+                } else {
+                    *partnerSlot = {};
                 }
             }
         }
-        if (!assigned && roll < chatChance + sitChance)
-            assigned = StartSit(ped, ref);
 
-        if (!assigned)
-            assigned = Command<TASK_WANDER_STANDARD>(ref);
-
-        if (assigned) {
-            slot->expiresAt = now + g_cfg.activityDurationMs;
-            ++managed;
-            ++changed;
-        } else {
-            *slot = {};
+        if (!assigned && roll < chatChance + attractorChance) {
+            if (StartAttractor(ped, ref, hour)) {
+                Register(ownSlot, ref, now);
+                ++managed;
+                assigned = true;
+                Log("Started native map-attractor activity.");
+            }
         }
+
+        if (!assigned && Command<TASK_WANDER_STANDARD>(ref)) {
+            Register(ownSlot, ref, now);
+            ++managed;
+            assigned = true;
+            Log("Started native pedestrian path wandering.");
+        }
+
+        if (assigned) ++changed;
     }
 }
 
@@ -269,14 +322,15 @@ void GameProcess() {
     g_nextScan = now + g_cfg.scanIntervalMs;
 
     CPlayerPed* player = FindPlayerPed(-1);
-    if (!player || !player->IsAlive() || player->bInVehicle) return;
+    if (!player || !player->IsAlive()) return;
     ProcessAmbient(player, now);
 }
 }
 
 ON_MOD_LOAD() {
     logger->SetTag("SA Living World");
+    std::srand(CTimer::GetTimeMS());
     LoadConfig();
-    Log("Plugin loaded.");
+    Log("SA Living World 0.2.0 loaded.");
     Events::gameProcessEvent += []() { GameProcess(); };
 }
