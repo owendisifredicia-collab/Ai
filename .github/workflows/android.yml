@@ -43,9 +43,12 @@ jobs:
 
       - name: Package
         run: |
-          mkdir -p dist/mods dist/ModConfigs
+          mkdir -p dist/mods dist/ModConfigs dist/licenses
           cp build/libs/arm64-v8a/libSALivingWorld.so dist/mods/
           cp configs/SA_Living_World.ini dist/ModConfigs/
+          cp LICENSE dist/licenses/GPL-3.0.txt
+          cp LICENSE_AML_PSDK dist/licenses/
+          cp LICENSE_AML_MOD_INTERFACE dist/licenses/
           cd dist && zip -r ../SA-Living-World-ARM64.zip .
 
       - name: Upload build artifacts
