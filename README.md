@@ -10,6 +10,7 @@ The plugin uses the game's own pedestrian task system and map attractors:
 - **Shop-like stops:** valid map ATM and pizza attractors can be used where the map provides them.
 - **Rest:** native seat, step and daytime park attractors.
 - **Pause / shelter / browse:** native stop, shelter and look-at attractors.
+- **Population density:** a mild configurable increase uses the game's own pedestrian population multiplier (default 1.10; clamped 0.70-1.20) rather than manually spawning peds.
 - **Daily rhythm:** activity chances vary by in-game hour; native attractor logic also handles its own time restrictions.
 - **Traffic:** existing vehicle drivers and passengers are deliberately left to vanilla AI.
 
@@ -17,7 +18,7 @@ The plugin uses the game's own pedestrian task system and map attractors:
 
 - Only nearby, alive, on-foot pedestrians whose active task is an idle stand/pause task are eligible.
 - Combat, fleeing, police, mission/script-controlled, active wandering and vehicle tasks are not replaced.
-- No teleportation, forced animation dictionaries, direct position writes, or random pedestrian spawning.
+- No teleportation, forced animation dictionaries, or direct position writes. Population density is delegated to the native game population manager; no custom ped spawner is used.
 - Scans are bounded by radius, entity capacity, scan interval, and maximum new actions per scan.
 - Ambient peds outside the active radius are not modified.
 - Activities use native GTA tasks; unavailable map attractors simply fail the attempt and fall back to native wandering.
