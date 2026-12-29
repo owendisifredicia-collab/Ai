@@ -26,7 +26,7 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/DimNih/PACK-Realism-GTASA-AML.git /tmp/aml-mod-interface
           cp -a /tmp/aml-mod-interface/mod ./mod
-          cp /tmp/aml-mod-interface/LICENSE ./LICENSE_AML_MOD_INTERFACE
+          cp /tmp/aml-mod-interface/LICENSE_AML ./LICENSE_AML_MOD_INTERFACE
 
       - name: Build ARM64 plugin
         run: |
