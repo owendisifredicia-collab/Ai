@@ -21,6 +21,7 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/AndroidModLoader/aml-psdk.git /tmp/aml-psdk
           cp -a /tmp/aml-psdk/aml-psdk ./aml-psdk
+          cp /tmp/aml-psdk/LICENSE ./LICENSE_AML_PSDK
 
       - name: Fetch AML mod interface sources
         run: |
