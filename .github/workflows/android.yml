@@ -1,0 +1,48 @@
+name: Android ARM64 Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+
+      - name: Fetch AML PSDK headers
+        run: |
+          git clone --depth 1 https://github.com/AndroidModLoader/aml-psdk.git /tmp/aml-psdk
+          cp -a /tmp/aml-psdk/aml-psdk ./aml-psdk
+
+      - name: Fetch AML mod interface sources
+        run: |
+          git clone --depth 1 https://github.com/DimNih/PACK-Realism-GTASA-AML.git /tmp/aml-mod-interface
+          cp -a /tmp/aml-mod-interface/mod ./mod
+          cp /tmp/aml-mod-interface/LICENSE ./LICENSE_AML_MOD_INTERFACE
+
+      - name: Build ARM64 plugin
+        run: |
+          "$ANDROID_NDK_HOME/ndk-build" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk NDK_OUT=build/obj NDK_LIBS_OUT=build/libs
+
+      - name: Package
+        run: |
+          mkdir -p dist/mods dist/ModConfigs
+          cp build/libs/arm64-v8a/libSALivingWorld.so dist/mods/
+          cp configs/SA_Living_World.ini dist/ModConfigs/
+          cd dist && zip -r ../SA-Living-World-ARM64.zip .
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SA-Living-World-ARM64
+          path: |
+            build/libs/arm64-v8a/libSALivingWorld.so
+            SA-Living-World-ARM64.zip
