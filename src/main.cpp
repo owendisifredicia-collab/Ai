@@ -168,6 +168,9 @@ bool IsIdleForAmbient(CPed* ped) {
 bool IsEligible(CPed* ped, CPlayerPed* player) {
     return ped && player && ped != player && ped->IsAlive() && !ped->IsPlayer() &&
            !ped->bInVehicle && !ped->bFallenDown && ped->IsPedInControl() &&
+           !ped->bHasAScriptBrain && !ped->bWaitingForScriptBrainToLoad &&
+           !ped->bHasGroupDriveTask && !ped->bIsBeingArrested &&
+           ped->m_nPedType < PED_TYPE_MISSION1 &&
            !FindState(CPools::GetPedRef(ped)) && IsIdleForAmbient(ped);
 }
 
