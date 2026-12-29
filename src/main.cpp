@@ -294,6 +294,11 @@ void ProcessAmbient(CPlayerPed* player, unsigned int now) {
 
         PedState* ownSlot = AllocateState();
         if (!ownSlot) break;
+        // Reserve the first slot before asking for a second one. Otherwise
+        // AllocateState() would hand the same inactive slot to both peds.
+        ownSlot->ref = ref;
+        ownSlot->expiresAt = now + g_cfg.activityDurationMs;
+        ownSlot->active = true;
 
         const int roll = std::rand() % 100;
         bool assigned = false;
@@ -305,7 +310,7 @@ void ProcessAmbient(CPlayerPed* player, unsigned int now) {
             if (partner && partnerSlot && IsEligible(partner, player)) {
                 const bool first = Command<TASK_CHAT_WITH_CHAR>(ref, partnerRef, 1, 1);
                 const bool second = Command<TASK_CHAT_WITH_CHAR>(partnerRef, ref, 1, 1);
-                if (first && second) {
+                if (first || second) {
                     Register(ownSlot, ref, now);
                     Register(partnerSlot, partnerRef, now);
                     managed += 2;
@@ -333,7 +338,11 @@ void ProcessAmbient(CPlayerPed* player, unsigned int now) {
             Log("Started native pedestrian path wandering.");
         }
 
-        if (assigned) ++changed;
+        if (assigned) {
+            ++changed;
+        } else {
+            *ownSlot = {};
+        }
     }
 }
 
