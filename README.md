@@ -30,7 +30,7 @@ GitHub Actions builds `libSALivingWorld.so` for `arm64-v8a` and packages it with
 ## Install
 
 1. Copy `libSALivingWorld.so` into AML's `mods` directory.
-2. Copy `SA_Living_World.ini` into `<AndroidDataPath>/ModConfigs/`.
+2. Copy `SA_Living_World.ini` into `<AndroidDataPath>/configs/`.
 3. Launch the game. Runtime diagnostics are written to `SA_Living_World.log` beside the INI.
 
 ## Configuration
