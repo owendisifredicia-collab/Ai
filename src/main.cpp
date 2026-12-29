@@ -15,6 +15,7 @@
 #include <aml-psdk/game_sa/ai/tasks/Task.h>
 #include <aml-psdk/game_sa/enum/TaskType.h>
 #include <aml-psdk/game_sa/other/Pools.h>
+#include <aml-psdk/game_sa/other/Population.h>
 #include <aml-psdk/game_sa/utils/OpcodeCaller.h>
 
 #include <algorithm>
@@ -22,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <sys/stat.h>
 
 MYMOD(net.owendisifredicia.salivingworld, SA Living World, 0.2.0, Owen)
@@ -39,6 +41,7 @@ struct Config {
     int maxNewActivitiesPerScan = 2;
     int chatChance = 28;
     int attractorChance = 36;
+    float pedDensityMultiplier = 1.10f;
     unsigned int scanIntervalMs = 2500;
     unsigned int activityDurationMs = 26000;
 } g_cfg;
@@ -53,6 +56,9 @@ PedState g_states[kStateCapacity]{};
 unsigned int g_nextScan = 0;
 unsigned int g_nextConfigCheck = 0;
 char g_logPath[512]{};
+float g_originalPedDensity = 1.0f;
+float g_appliedPedDensity = -1.0f;
+bool g_densityCaptured = false;
 
 void Log(const char* message) {
     if (!g_cfg.fileLogging || !g_logPath[0]) return;
@@ -68,6 +74,19 @@ char* Trim(char* s) {
     while (end > s && std::isspace(static_cast<unsigned char>(end[-1]))) --end;
     *end = '\0';
     return s;
+}
+
+void ApplyPedDensity() {
+    if (!g_densityCaptured) {
+        g_originalPedDensity = CPopulation::PedDensityMultiplier;
+        g_densityCaptured = true;
+    }
+    const float desired = g_cfg.enabled ? g_cfg.pedDensityMultiplier : g_originalPedDensity;
+    if (std::fabs(desired - g_appliedPedDensity) > 0.001f) {
+        CPopulation::PedDensityMultiplier = desired;
+        g_appliedPedDensity = desired;
+        Log("Applied pedestrian population density setting.");
+    }
 }
 
 void LoadConfig() {
@@ -115,10 +134,12 @@ void LoadConfig() {
         else if (!std::strcmp(key, "ActivityDurationMs")) g_cfg.activityDurationMs = std::clamp(std::atoi(value), 8000, 120000);
         else if (!std::strcmp(key, "ChatChance")) g_cfg.chatChance = std::clamp(std::atoi(value), 0, 100);
         else if (!std::strcmp(key, "AttractorChance")) g_cfg.attractorChance = std::clamp(std::atoi(value), 0, 100);
+        else if (!std::strcmp(key, "PedDensityMultiplier")) g_cfg.pedDensityMultiplier = std::clamp(static_cast<float>(std::atof(value)), 0.70f, 1.20f);
         else if (!std::strcmp(key, "MaxNewActivitiesPerScan")) g_cfg.maxNewActivitiesPerScan = std::clamp(std::atoi(value), 1, 4);
         else if (!std::strcmp(key, "EntityCapacity")) g_cfg.entityCapacity = std::clamp(std::atoi(value), 16, kEntityCapacity);
     }
     std::fclose(f);
+    ApplyPedDensity();
 }
 
 PedState* FindState(int ref) {
@@ -325,6 +346,13 @@ void GameProcess() {
     if (!player || !player->IsAlive()) return;
     ProcessAmbient(player, now);
 }
+}
+
+ON_MOD_UNLOAD() {
+    if (g_densityCaptured) {
+        CPopulation::PedDensityMultiplier = g_originalPedDensity;
+        g_appliedPedDensity = g_originalPedDensity;
+    }
 }
 
 ON_MOD_LOAD() {
