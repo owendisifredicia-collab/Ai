@@ -111,8 +111,9 @@ void LoadConfig() {
         std::fprintf(f,
             "[SA_Living_World]\nEnabled=1\nMaxManagedPeds=18\nSearchRadius=42\n"
             "ScanIntervalMs=2500\nActivityDurationMs=26000\nChatChance=28\n"
-            "AttractorChance=36\nMaxNewActivitiesPerScan=2\nEntityCapacity=64\nFileLogging=1\n");
+            "AttractorChance=36\nPedDensityMultiplier=1.10\nMaxNewActivitiesPerScan=2\nEntityCapacity=64\nFileLogging=1\n");
         std::fclose(f);
+        ApplyPedDensity();
         Log("Created default INI.");
         return;
     }
