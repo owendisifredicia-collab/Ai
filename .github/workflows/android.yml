@@ -43,9 +43,9 @@ jobs:
 
       - name: Package
         run: |
-          mkdir -p dist/mods dist/ModConfigs dist/licenses
+          mkdir -p dist/mods dist/configs dist/licenses
           cp build/libs/arm64-v8a/libSALivingWorld.so dist/mods/
-          cp configs/SA_Living_World.ini dist/ModConfigs/
+          cp configs/SA_Living_World.ini dist/configs/
           cp LICENSE dist/licenses/GPL-3.0.txt
           cp LICENSE_AML_PSDK dist/licenses/
           cp LICENSE_AML_MOD_INTERFACE dist/licenses/
